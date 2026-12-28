@@ -1,2 +1,4 @@
 # bd generates its own README
 .beads
+# House template, shared by every repository
+AGENTS.md
