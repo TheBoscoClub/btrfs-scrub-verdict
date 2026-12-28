@@ -1,0 +1,10 @@
+# Prose wraps at 120 characters; tables, headings and code carry literal content.
+MD013:
+  line_length: 120
+  tables: false
+  headings: false
+  code_blocks: false
+MD060: false
+# Each CHANGELOG version repeats the same sub-headings.
+MD024:
+  siblings_only: true

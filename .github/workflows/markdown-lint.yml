@@ -1,0 +1,50 @@
+---
+# Markdown lint gate: markdownlint-cli pinned to the local version, over every tracked *.md.
+# Its own workflow, so a docs-only push needs no Rust run.
+name: Markdown lint
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - ".markdownlint.yaml"
+      - ".markdownlintignore"
+      - ".github/workflows/markdown-lint.yml"
+  pull_request:
+    paths:
+      - "**/*.md"
+      - ".markdownlint.yaml"
+      - ".markdownlintignore"
+      - ".github/workflows/markdown-lint.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: markdown-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  markdown:
+    name: Markdown lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Exactly the tracked files, dot-directories included: a '**/*.md' glob skips .claude/, and
+      # --dot would also reach .git/ and, locally, gitignored session files. .markdownlintignore still applies.
+      - name: Markdown lint (markdownlint-cli pinned to the local version)
+        run: |
+          npm install -g --ignore-scripts markdownlint-cli@0.48.0
+          markdownlint --version
+          mapfile -d '' files < <(git ls-files -z -- '*.md')
+          # An empty list would pass vacuously (markdownlint exits 0 on no files): refuse it.
+          [ "${#files[@]}" -gt 0 ] || { echo "no tracked *.md found — refusing a vacuous pass" >&2; exit 1; }
+          echo "linting ${#files[@]} tracked *.md files"
+          markdownlint "${files[@]}"

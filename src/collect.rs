@@ -1032,11 +1032,7 @@ fn rebuild_pending_state(
             "cannot tell whether {fsid} is one of the pair ({why}); rebuild_pending reported true"
         )),
     }
-    probe(
-        &paths.degraded_dir.join(&record),
-        &mut found,
-        &mut unreadable,
-    );
+    probe_in(&paths.degraded_dir, &record, &mut found, &mut unreadable);
     match fs::read_dir(&paths.record_root) {
         Ok(entries) => {
             for entry in entries {
@@ -2226,6 +2222,16 @@ garbage line without the separator
         ] {
             assert_eq!(parse_config(text), Err(want.to_owned()), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_plain_record_directory_that_is_not_there_fails_closed() {
+        let mut h = rec_host();
+        h.paths.degraded_dir = h.root.path().join("legacy # a comment, or a typo");
+        let (pending, warnings) = rebuild_pending_state(&h.paths, FSID, MEMBER, MOUNTED);
+        assert!(pending, "a record kept there would be missed");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("a comment, or a typo"), "{warnings:?}");
     }
 
     #[test]

@@ -1,0 +1,229 @@
+---
+# Build, lint, supply-chain checks and mutation testing (cargo-mutants).
+#
+# .github/scripts/mutants-gate.py decides the mutation jobs, not cargo-mutants' exit code: that code is 0 both when
+# every mutant was caught and when none could be built.
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request: {}
+  schedule:
+    - cron: "23 4 * * 1" # Mondays 04:23 UTC, full-scope mutation run
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Build, lint, test, audit
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust (MSRV 1.99)
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # pinned commit
+        with:
+          toolchain: "1.99"
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install cargo-audit and cargo-deny
+        uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+        with:
+          tool: cargo-audit,cargo-deny
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy (warnings are errors; pedantic on the library and binary)
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --lib --bins -- -D warnings -W clippy::pedantic
+
+      - name: Provide a btrfs mount (the_production_ids_are_the_kernels_on_btrfs needs one; under CI it fails without)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends btrfs-progs
+          truncate -s 256M "$RUNNER_TEMP/bsv-btrfs.img"
+          mkfs.btrfs -q "$RUNNER_TEMP/bsv-btrfs.img"
+          sudo mkdir -p /mnt/bsv-btrfs
+          sudo mount -o loop "$RUNNER_TEMP/bsv-btrfs.img" /mnt/bsv-btrfs
+          [ "$(findmnt -no FSTYPE /mnt/bsv-btrfs)" = btrfs ]
+          echo "BSV_LIVE_MOUNT=/mnt/bsv-btrfs" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: cargo audit
+        run: cargo audit
+
+      - name: cargo deny
+        run: cargo deny check
+
+  incremental-mutants:
+    name: Falsifiability (incremental)
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the diff base may be several commits back
+
+      - name: Install Rust (MSRV 1.99)
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # pinned commit
+        with:
+          toolchain: "1.99"
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+        with:
+          tool: cargo-mutants
+
+      - name: Compute crate-relative diff
+        id: diff
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # Diff base: the tip before this push (every commit of a multi-commit push), the PR's base, or - for a new
+          # branch (all-zero "before") or a missing object - the parent commit.
+          BASE="${PR_BASE:-${PUSH_BEFORE:-}}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] \
+             || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            if [ -n "${PR_BASE:-${PUSH_BEFORE:-}}" ] \
+               && [ "${PR_BASE:-${PUSH_BEFORE:-}}" != "0000000000000000000000000000000000000000" ]; then
+              echo "::warning::diff base ${PR_BASE:-$PUSH_BEFORE} is unreachable (force-push?); falling back to HEAD~1, so earlier commits of this push are NOT mutation-tested incrementally"
+            fi
+            BASE="HEAD~1"
+          fi
+          if ! git rev-parse --verify -q "$BASE" >/dev/null; then
+            echo "no base commit — nothing to diff"
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "diff base: $BASE"
+          git diff --relative "$BASE" -- . > mutants.diff
+          if [ ! -s mutants.diff ]; then
+            echo "no changes"
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "empty=false" >> "$GITHUB_OUTPUT"
+          grep '^+++' mutants.diff || true
+          # Path sanity BEFORE trusting a zero-mutant count: every +++ path must resolve.
+          while read -r p; do
+            p="${p#b/}"
+            [ "$p" = "/dev/null" ] && continue
+            if [ ! -e "$p" ]; then
+              echo "::error::diff path '$p' does not resolve in the crate"
+              exit 1
+            fi
+          done < <(grep '^+++ ' mutants.diff | awk '{print $2}')
+          LISTED=$(cargo mutants --list --in-diff mutants.diff | wc -l)
+          echo "listed=$LISTED" >> "$GITHUB_OUTPUT"
+          echo "mutants intersecting this diff: $LISTED"
+
+      - name: Provide a btrfs mount (the_production_ids_are_the_kernels_on_btrfs needs one; under CI it fails without)
+        if: steps.diff.outputs.empty == 'false' && steps.diff.outputs.listed != '0'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends btrfs-progs
+          truncate -s 256M "$RUNNER_TEMP/bsv-btrfs.img"
+          mkfs.btrfs -q "$RUNNER_TEMP/bsv-btrfs.img"
+          sudo mkdir -p /mnt/bsv-btrfs
+          sudo mount -o loop "$RUNNER_TEMP/bsv-btrfs.img" /mnt/bsv-btrfs
+          [ "$(findmnt -no FSTYPE /mnt/bsv-btrfs)" = btrfs ]
+          echo "BSV_LIVE_MOUNT=/mnt/bsv-btrfs" >> "$GITHUB_ENV"
+
+      - name: Mutants
+        if: steps.diff.outputs.empty == 'false' && steps.diff.outputs.listed != '0'
+        continue-on-error: true # the gate below decides, not this exit code
+        run: |
+          set -uo pipefail
+          JOBS=$(( $(nproc) / 2 )); [ "$JOBS" -lt 1 ] && JOBS=1
+          cargo mutants --no-shuffle -vV -j "$JOBS" --in-diff mutants.diff
+
+      - name: Gate — did this run verify anything?
+        if: steps.diff.outputs.empty == 'false' && steps.diff.outputs.listed != '0'
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/mutants-gate.py" \
+            --label "btrfs-scrub-verdict incremental" --allow-zero-total
+
+      - name: Archive mutants.out
+        if: always() && steps.diff.outputs.empty == 'false' && steps.diff.outputs.listed != '0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-btrfs-scrub-verdict-incremental
+          path: mutants.out
+          if-no-files-found: ignore
+
+  full-scope-mutants:
+    name: Falsifiability (full scope)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust (MSRV 1.99)
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # pinned commit
+        with:
+          toolchain: "1.99"
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+        with:
+          tool: cargo-mutants
+
+      - name: Provide a btrfs mount (the_production_ids_are_the_kernels_on_btrfs needs one; under CI it fails without)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends btrfs-progs
+          truncate -s 256M "$RUNNER_TEMP/bsv-btrfs.img"
+          mkfs.btrfs -q "$RUNNER_TEMP/bsv-btrfs.img"
+          sudo mkdir -p /mnt/bsv-btrfs
+          sudo mount -o loop "$RUNNER_TEMP/bsv-btrfs.img" /mnt/bsv-btrfs
+          [ "$(findmnt -no FSTYPE /mnt/bsv-btrfs)" = btrfs ]
+          echo "BSV_LIVE_MOUNT=/mnt/bsv-btrfs" >> "$GITHUB_ENV"
+
+      - name: Mutants (whole crate)
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          JOBS=$(( $(nproc) / 2 )); [ "$JOBS" -lt 1 ] && JOBS=1
+          cargo mutants --no-shuffle -j "$JOBS" --file 'src/**/*.rs'
+
+      - name: Gate — did this run verify anything?
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/mutants-gate.py" \
+            --label "btrfs-scrub-verdict full-scope"
+
+      - name: Archive mutants.out
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-btrfs-scrub-verdict-full-scope
+          path: mutants.out
+          if-no-files-found: ignore
