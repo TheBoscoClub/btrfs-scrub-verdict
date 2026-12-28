@@ -759,15 +759,12 @@ mod tests {
         let mount = std::env::var("BSV_LIVE_MOUNT").expect("set BSV_LIVE_MOUNT");
         let dir = File::open(&mount).unwrap();
         let info = fs_info(&dir).unwrap();
-        eprintln!(
-            "fsid={} devices={} max_id={}",
-            info.fsid, info.num_devices, info.max_id
-        );
         assert!(crate::ledger::is_uuid_shaped(&info.fsid));
         let mut seen = 0;
         for devid in 1..=info.max_id {
             if let Ok(d) = dev_info(&dir, devid) {
-                eprintln!("devid={} uuid={} path={}", d.devid, d.uuid, d.path);
+                assert_eq!(d.devid, devid);
+                assert!(crate::ledger::is_uuid_shaped(&d.uuid));
                 seen += 1;
             }
         }
