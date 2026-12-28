@@ -736,8 +736,19 @@ mod tests {
             "second exclusive lock must be refused while the first is held"
         );
         drop(a);
-        let rc = unsafe { libc::flock(b.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        assert_eq!(rc, 0, "lock is released when the first descriptor closes");
+        // Another test thread may be between fork and exec, holding a copy of the descriptor for a moment.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let released = loop {
+            let rc = unsafe { libc::flock(b.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc == 0 || std::time::Instant::now() > deadline {
+                break rc == 0;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert!(
+            released,
+            "lock is released when the first descriptor closes"
+        );
     }
 
     /// Opt-in smoke test against a real btrfs mount (`BSV_LIVE_MOUNT=/mnt/btrfs cargo test -- --ignored`). `FS_INFO` and
