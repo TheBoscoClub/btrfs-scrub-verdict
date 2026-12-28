@@ -1,0 +1,11 @@
+[Unit]
+Description=Record btrfs member hardware identities at boot and hourly
+Documentation=https://github.com/TheBoscoClub/btrfs-scrub-verdict
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1h
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

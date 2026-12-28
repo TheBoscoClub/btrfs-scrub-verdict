@@ -1,0 +1,2 @@
+scrub status:1
+0a1b2c06-4e5f-4a6b-8c7d-9e8f0a1b2c06:1|data_extents_scrubbed:21123358|tree_extents_scrubbed:1053852|data_bytes_scrubbed:1077538492416|tree_bytes_scrubbed:17266311168|read_errors:0|csum_errors:0|verify_errors:0|no_csum:0|csum_discards:0|super_errors:0|malloc_errors:0|uncorrectable_errors:0|corrected_errors:0|last_physical:1824300662784|t_start:1785182081|t_resumed:0|duration:6274|canceled:0|finished:1

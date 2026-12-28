@@ -1,0 +1,113 @@
+{
+  "any_running": false,
+  "devices": [
+    {
+      "attribution": "Attributed",
+      "before_available": true,
+      "complete_pass": true,
+      "counters": {
+        "corrected_errors": 0,
+        "csum_discards": 0,
+        "csum_errors": 0,
+        "data_bytes_scrubbed": 6040532312064,
+        "data_extents_scrubbed": 106140494,
+        "malloc_errors": 0,
+        "no_csum": 0,
+        "read_errors": 0,
+        "super_errors": 0,
+        "tree_bytes_scrubbed": 26746880000,
+        "tree_extents_scrubbed": 1632500,
+        "uncorrectable_errors": 0,
+        "verify_errors": 0
+      },
+      "dev_uuid": "dev-uuid-1",
+      "devid": 1,
+      "duration_s": 32743,
+      "errors_including_corrected": 0,
+      "errors_uncorrected": 0,
+      "finish_exact": false,
+      "finish_time": {
+        "iso": "2026-10-03T05:04:28+00:00",
+        "unix": 1791003868
+      },
+      "hw_identity": "wwn:1",
+      "last_resume": {
+        "iso": "2026-10-02T23:01:13+00:00",
+        "unix": 1790982073
+      },
+      "outcome": "Finished",
+      "path": "/dev/fake1",
+      "raw_t_start": 1790841900,
+      "resume_counts_until": {
+        "iso": "2026-10-04T08:05:00+00:00",
+        "unix": 1791101100
+      },
+      "resumed": true,
+      "true_start": {
+        "iso": "2026-10-01T08:05:00+00:00",
+        "unix": 1790841900
+      }
+    },
+    {
+      "attribution": "Attributed",
+      "before_available": true,
+      "complete_pass": true,
+      "counters": {
+        "corrected_errors": 0,
+        "csum_discards": 0,
+        "csum_errors": 0,
+        "data_bytes_scrubbed": 6048954490880,
+        "data_extents_scrubbed": 106550143,
+        "malloc_errors": 0,
+        "no_csum": 0,
+        "read_errors": 0,
+        "super_errors": 0,
+        "tree_bytes_scrubbed": 26805747712,
+        "tree_extents_scrubbed": 1636093,
+        "uncorrectable_errors": 0,
+        "verify_errors": 0
+      },
+      "dev_uuid": "dev-uuid-2",
+      "devid": 2,
+      "duration_s": 37904,
+      "errors_including_corrected": 0,
+      "errors_uncorrected": 0,
+      "finish_exact": false,
+      "finish_time": {
+        "iso": "2026-10-03T05:04:28+00:00",
+        "unix": 1791003868
+      },
+      "hw_identity": "wwn:2",
+      "last_resume": {
+        "iso": "2026-10-02T23:01:13+00:00",
+        "unix": 1790982073
+      },
+      "outcome": "Finished",
+      "path": "/dev/fake2",
+      "raw_t_start": 1790841900,
+      "resume_counts_until": {
+        "iso": "2026-10-04T08:05:00+00:00",
+        "unix": 1791101100
+      },
+      "resumed": true,
+      "true_start": {
+        "iso": "2026-10-01T08:05:00+00:00",
+        "unix": 1790841900
+      }
+    }
+  ],
+  "fsuuid": "0a1b2c09-4e5f-4a6b-8c7d-9e8f0a1b2c09",
+  "mount": "/mnt/test",
+  "orphan_devids": [],
+  "reader_version": "<crate version>",
+  "rebuild_pending": false,
+  "schema_version": 1,
+  "state_file": {
+    "mtime": {
+      "iso": "2026-10-03T05:04:28+00:00",
+      "unix": 1791003868
+    },
+    "path": "/var/lib/btrfs/scrub.status.0a1b2c09-4e5f-4a6b-8c7d-9e8f0a1b2c09",
+    "unknown_reason": null
+  }
+}

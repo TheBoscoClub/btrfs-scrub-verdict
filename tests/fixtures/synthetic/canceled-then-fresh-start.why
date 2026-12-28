@@ -1,0 +1,2 @@
+scrub.c:1442 (`resumed = NULL` when not resuming) and 1558: a fresh start overwrites the whole file; nothing of the canceled record survives, t_resumed is 0.
+mtime=1790011000

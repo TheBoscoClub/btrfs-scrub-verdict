@@ -1,0 +1,2 @@
+scrub status:1
+0a1b2c01-4e5f-4a6b-8c7d-9e8f0a1b2c01:1|data_extents_scrubbed:50|tree_extents_scrubbed:51|data_bytes_scrubbed:52|tree_bytes_scrubbed:53|read_errors:54|csum_errors:55|verify_errors:56|no_csum:57|csum_discards:58|super_errors:59|malloc_errors:60|uncorrectable_errors:61|corrected_errors:62|last_physical:50000|t_start:1790005000|t_resumed:0|duration:6000|canceled:0|finished:1

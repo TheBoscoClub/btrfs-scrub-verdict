@@ -1,0 +1,2 @@
+scrub.c:822-825 applied three times: each resume's `data->resumed` is the previous MERGED record, so t_start stays the first start and duration keeps summing; t_resumed is the latest segment's start.
+mtime=1790030800

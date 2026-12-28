@@ -1,0 +1,17 @@
+# cargo-mutants configuration for btrfs-scrub-verdict.
+#
+# kill_process_group wraps a live kill(2). A mutant of its body is a mutant of a real signal: in one run two mutants
+# of its guard (`> 1` -> `>= 1`, `== 1`) let the refusal test call kill(-1, SIGKILL) and killed every process of the
+# user running the tests, desktop session included, twice. Its guard lives in the pure
+# group_target, which is mutated and tested without sending a signal; kill_process_group keeps a second, unmutated
+# check. Keep this exclusion as long as the function calls kill.
+#
+# `O_DIRECTORY | O_NOFOLLOW` -> `^` in open_record_dir_with is an equivalent mutant: the flags are distinct bits, so
+# both operators build the same value and no test can tell them apart. A const assert in collect.rs keeps the bits
+# distinct; the pattern names that one mutant only. The same holds for the waitid flags in exited_unreaped
+# (WEXITED | WNOHANG | WNOWAIT), with a const assert beside it in ioctl.rs.
+exclude_re = [
+    "\\bkill_process_group\\b",
+    "replace \\| with \\^ in open_record_dir_with$",
+    "replace \\| with \\^ in exited_unreaped$",
+]

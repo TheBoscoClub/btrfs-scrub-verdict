@@ -1,0 +1,31 @@
+[package]
+name = "btrfs-scrub-verdict"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "One shared reader of btrfs scrub records: state file + kernel liveness -> per-device verdict"
+license = "MIT"
+repository = "https://github.com/TheBoscoClub/btrfs-scrub-verdict"
+readme = "README.md"
+publish = false
+
+[workspace]
+
+[lib]
+name = "btrfs_scrub_verdict"
+path = "src/lib.rs"
+
+[[bin]]
+name = "btrfs-scrub-verdict"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

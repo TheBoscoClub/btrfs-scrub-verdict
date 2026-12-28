@@ -1,0 +1,2 @@
+scrub.c:968-974: duration = end - t_start, canceled = !!ret, finished = 1 — so `scrub cancel` leaves canceled:1|finished:1.
+mtime=1790003100

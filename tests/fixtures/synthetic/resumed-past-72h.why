@@ -1,0 +1,2 @@
+As resumed-within-72h, resumed 300000 s after the original start. The true start is carried (scrub.c:823), so the 72 h rule is measured from it, not from t_resumed.
+mtime=1790301000

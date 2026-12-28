@@ -353,3 +353,11 @@ releases/*.tar.gz.sha256
 # Beads / Dolt files (added by bd init)
 .dolt/
 .beads-credential-key
+
+# This machine's real values, refused by the pre-commit guard; never tracked
+.claude/local-scrub-map.txt
+
+# Rust: the lockfile of a binary is tracked; mutation output is not
+!Cargo.lock
+mutants.out/
+mutants.out.old/

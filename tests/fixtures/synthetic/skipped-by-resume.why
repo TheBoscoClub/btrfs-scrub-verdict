@@ -1,0 +1,2 @@
+scrub.c:1435-1438 (device finished and not canceled => skip), 1549-1553 (stats copied back unchanged, finished=1), 803 (a skipped device is written as-is). Dev 1 keeps its old record; dev 2 is resumed and merged.
+mtime=1790009000

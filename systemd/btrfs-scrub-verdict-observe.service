@@ -1,0 +1,38 @@
+[Unit]
+Description=Record btrfs member hardware identities for the scrub-verdict ledger
+Documentation=https://github.com/TheBoscoClub/btrfs-scrub-verdict
+# Attribution reads the ledger's order and content, never a clock, so there is no time-sync ordering here.
+After=local-fs.target
+ConditionPathExists=/usr/local/bin/btrfs-scrub-verdict
+
+[Service]
+Type=oneshot
+# Observes every mounted multi-device btrfs filesystem once (mounts deduplicated, the shortest mount point chosen).
+# Writes only its own ledger, /var/lib/btrfs-scrub-verdict/<fsuuid>.ledger. Scores nothing, alerts on nothing.
+ExecStart=/usr/local/bin/btrfs-scrub-verdict --observe-all
+User=root
+StateDirectory=btrfs-scrub-verdict
+StateDirectoryMode=0700
+UMask=0077
+# The btrfs ioctls need CAP_SYS_ADMIN; reading the root-owned state files needs nothing more.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/btrfs-scrub-verdict
+# read-only, NOT true: btrfs mounts may live under /home or /root, and
+# "true" hides them, so the chosen mount point would not open.
+ProtectHome=read-only
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectKernelLogs=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+# ioctl, flock, rename and fsync are in @system-service; mounting is not needed.
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount
