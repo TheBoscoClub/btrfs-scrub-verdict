@@ -7,7 +7,7 @@ updates:
       interval: weekly
       day: monday
       time: "06:00"
-      timezone: America/Chicago
+      timezone: UTC
     cooldown:
       default-days: 7
     groups:
@@ -19,7 +19,7 @@ updates:
       interval: weekly
       day: monday
       time: "06:00"
-      timezone: America/Chicago
+      timezone: UTC
     cooldown:
       default-days: 7
     groups:
