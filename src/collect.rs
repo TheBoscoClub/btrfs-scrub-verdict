@@ -58,7 +58,8 @@ pub struct Inputs {
     pub members: Vec<Member>,
     pub ledger: LedgerView,
     pub replace: ReplaceStatus,
-    pub rebuild_pending: bool,
+    /// `None` when this machine keeps no rebuild records.
+    pub rebuild_pending: Option<bool>,
     pub now: u64,
 }
 
@@ -160,31 +161,126 @@ impl std::fmt::Display for ReadError {
 
 impl std::error::Error for ReadError {}
 
+/// Where rebuild records are configured. Optional: without the file this machine keeps no rebuild records.
+pub const CONFIG_PATH: &str = "/etc/btrfs-scrub-verdict.conf";
+
+/// The rebuild records of a machine that keeps them (see `docs/ARCHITECTURE.md`, "Rebuild records").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RebuildRecords {
+    /// Plain record directory (`legacy_dir`): holds `<fsid>.rebuild-pending`.
+    pub degraded_dir: PathBuf,
+    /// Parent of the per-filesystem `@btrfs-degraded` mounts (`record_root`): `<fsid>/` holds the filesystem's own
+    /// record, `<fsid>/witness-<peer-fsid>.rebuild-pending` the copy it keeps for its peer.
+    pub record_root: PathBuf,
+    /// The record helper (`helper`): the one parser of the pair file, asked whether a filesystem is one of the pair
+    /// and which filesystem is its peer.
+    pub helper: PathBuf,
+}
+
+/// Whether this machine keeps rebuild records, and where.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RebuildSource {
+    /// No configuration: the question is not asked, and `rebuild_pending` is `None`.
+    NotConfigured,
+    Configured(RebuildRecords),
+    /// A configuration exists but cannot be used; the text says why. Fails closed: `rebuild_pending` is true.
+    Unusable(String),
+}
+
+impl RebuildSource {
+    /// Read the configuration at `path`. Only a path that is positively absent means "not configured": a dangling
+    /// link, an unreadable file or a bad line is [`Self::Unusable`].
+    #[must_use]
+    pub fn load(path: &Path) -> Self {
+        if let Err(e) = fs::symlink_metadata(path)
+            && e.kind() == io::ErrorKind::NotFound
+        {
+            return Self::NotConfigured;
+        }
+        let parsed = fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| parse_config(&text));
+        match parsed {
+            Ok(records) => Self::Configured(records),
+            Err(why) => Self::Unusable(format!("{}: {why}", path.display())),
+        }
+    }
+}
+
+/// Parse the configuration: `key = value` lines, `#` comments and blank lines ignored. `legacy_dir`, `record_root` and
+/// `helper` are each required exactly once and must be absolute paths; any other key is an error.
+fn parse_config(text: &str) -> Result<RebuildRecords, String> {
+    let mut values: BTreeMap<&str, PathBuf> = BTreeMap::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let n = i + 1;
+        let (key, value) = line
+            .split_once('=')
+            .map(|(k, v)| (k.trim(), PathBuf::from(v.trim())))
+            .ok_or_else(|| format!("line {n}: not key = value"))?;
+        if !matches!(key, "legacy_dir" | "record_root" | "helper") {
+            return Err(format!("line {n}: unknown key {key:?}"));
+        }
+        if !value.is_absolute() {
+            return Err(format!("line {n}: {key} is not an absolute path"));
+        }
+        if values.insert(key, value).is_some() {
+            return Err(format!("line {n}: {key} is set twice"));
+        }
+    }
+    let mut take = |key: &str| {
+        values
+            .remove(key)
+            .ok_or_else(|| format!("{key} is not set"))
+    };
+    Ok(RebuildRecords {
+        degraded_dir: take("legacy_dir")?,
+        record_root: take("record_root")?,
+        helper: take("helper")?,
+    })
+}
+
+/// The `rebuild_pending` answer for `source`, with its warnings; `check` looks the records up when there are any.
+fn rebuild_answer(
+    source: &RebuildSource,
+    check: &dyn Fn(&RebuildRecords) -> (bool, Vec<String>),
+) -> (Option<bool>, Vec<String>) {
+    match source {
+        RebuildSource::NotConfigured => (None, Vec::new()),
+        RebuildSource::Configured(records) => {
+            let (pending, warnings) = check(records);
+            (Some(pending), warnings)
+        }
+        RebuildSource::Unusable(why) => (
+            Some(true),
+            vec![format!(
+                "rebuild records are configured but unusable ({why}); rebuild_pending reported true"
+            )],
+        ),
+    }
+}
+
 /// Where the live reader looks. `HostPaths::host()` is the production layout.
 #[derive(Debug, Clone)]
 pub struct HostPaths {
     pub state_dir: PathBuf,
     pub ledger_dir: PathBuf,
-    /// Legacy record directory (`/var/lib/btrfs-degraded`), still honoured.
-    pub degraded_dir: PathBuf,
-    /// Parent of the per-filesystem `@btrfs-degraded` mounts (`/run/btrfs-degraded/rec`): `<fsid>/` holds the
-    /// filesystem's own record, `<fsid>/witness-<peer-fsid>.rebuild-pending` the copy it keeps for its peer.
-    pub record_root: PathBuf,
-    /// The record helper (`btrfs-degraded-record`): the one parser of the pair file, asked whether a filesystem is
-    /// one of the pair and which filesystem is its peer.
-    pub helper: PathBuf,
+    pub rebuild: RebuildSource,
     pub roots: Roots,
 }
 
 impl HostPaths {
+    /// The production layout, with the rebuild records [`CONFIG_PATH`] names (read now).
     #[must_use]
     pub fn host() -> Self {
         Self {
             state_dir: PathBuf::from("/var/lib/btrfs"),
             ledger_dir: PathBuf::from("/var/lib/btrfs-scrub-verdict"),
-            degraded_dir: PathBuf::from("/var/lib/btrfs-degraded"),
-            record_root: PathBuf::from("/run/btrfs-degraded/rec"),
-            helper: PathBuf::from(RECORD_HELPER),
+            rebuild: RebuildSource::load(Path::new(CONFIG_PATH)),
             roots: Roots::host(),
         }
     }
@@ -522,12 +618,14 @@ pub fn read_verdict_with(
     }
 
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-    let (rebuild_pending, pending_warnings) = rebuild_pending_state(
-        paths,
-        &opened.fsid,
-        &|fs| classify_with_helper(&paths.helper, fs, HELPER_TIMEOUT),
-        &record_opener(&mountinfo),
-    );
+    let (rebuild_pending, pending_warnings) = rebuild_answer(&paths.rebuild, &|records| {
+        rebuild_pending_state(
+            records,
+            &opened.fsid,
+            &|fs| classify_with_helper(&records.helper, fs, HELPER_TIMEOUT),
+            &record_opener(&mountinfo),
+        )
+    });
     warnings.extend(pending_warnings);
 
     let members = opened
@@ -690,9 +788,6 @@ fn probe(path: &Path, found: &mut bool, unreadable: &mut Vec<String>) {
         Err(e) => unreadable.push(format!("{}: {e}", path.display())),
     }
 }
-
-/// Installed path of the record helper.
-pub const RECORD_HELPER: &str = "/usr/local/sbin/btrfs-degraded-record";
 
 /// Longest the reader waits for one helper call; past it the answer is "cannot tell".
 const HELPER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -891,7 +986,7 @@ fn probe_in(dir: &Path, name: &str, found: &mut bool, unreadable: &mut Vec<Strin
 /// A filesystem positively outside the pair has no record subvolume, so nothing needs to be mounted for it; only
 /// the legacy record and witnesses in readable directories count. Absence counts only when every listing succeeded.
 fn rebuild_pending_state(
-    paths: &HostPaths,
+    paths: &RebuildRecords,
     fsid: &str,
     classify: &dyn Fn(&str) -> PairRole,
     record_dir: &dyn Fn(&Path, &str) -> RecordDir,
@@ -1038,7 +1133,7 @@ mod tests {
             members,
             ledger: ledger_for(&ids),
             replace: ReplaceStatus::Known(None),
-            rebuild_pending: false,
+            rebuild_pending: Some(false),
             now: NOW,
         }
     }
@@ -1066,7 +1161,7 @@ mod tests {
         assert_eq!(v.schema_version, 1);
         assert_eq!(v.reader_version, env!("CARGO_PKG_VERSION"));
         assert_eq!((v.fsuuid.as_str(), v.mount.as_str()), (FSID, "/mnt/x"));
-        assert!(!v.any_running && !v.rebuild_pending && v.orphan_devids.is_empty());
+        assert!(!v.any_running && v.rebuild_pending == Some(false) && v.orphan_devids.is_empty());
         assert_eq!(v.state_file.mtime, Some(Timestamp::new(T0 + 120)));
         assert_eq!(v.state_file.unknown_reason, None);
         assert_eq!(v.devices.len(), 2);
@@ -1362,8 +1457,13 @@ mod tests {
     #[test]
     fn rebuild_pending_is_passed_through() {
         let mut i = inputs(present(&[], T0), vec![member(1, Liveness::NotRunning)]);
-        i.rebuild_pending = true;
-        assert!(build_verdict(&i).rebuild_pending);
+        for answer in [Some(true), Some(false), None] {
+            i.rebuild_pending = answer;
+            let v = build_verdict(&i);
+            assert_eq!(v.rebuild_pending, answer);
+            let j = serde_json::to_value(&v).unwrap();
+            assert_eq!(j["rebuild_pending"], serde_json::json!(answer));
+        }
     }
 
     #[test]
@@ -2000,15 +2100,17 @@ garbage line without the separator
 
     struct RecHost {
         root: TempDir,
-        paths: HostPaths,
+        paths: RebuildRecords,
     }
 
     /// A record root with `<FSID>/` and `<PEER>/` directories and an empty legacy directory.
     fn rec_host() -> RecHost {
         let root = TempDir::new("rec");
-        let mut paths = HostPaths::host();
-        paths.record_root = root.path().join("rec");
-        paths.degraded_dir = root.path().join("legacy");
+        let paths = RebuildRecords {
+            record_root: root.path().join("rec"),
+            degraded_dir: root.path().join("legacy"),
+            helper: PathBuf::from("/nonexistent/helper"),
+        };
         for d in [FSID, PEER] {
             fs::create_dir_all(paths.record_root.join(d)).unwrap();
         }
@@ -2051,6 +2153,80 @@ garbage line without the separator
             RecordDir::NotMounted
         }
     };
+
+    const CONFIG: &str =
+        "# where the records live\n\nlegacy_dir = /l\nrecord_root=/r\n  helper = /h x \n";
+
+    fn config_records() -> RebuildRecords {
+        RebuildRecords {
+            degraded_dir: PathBuf::from("/l"),
+            record_root: PathBuf::from("/r"),
+            helper: PathBuf::from("/h x"),
+        }
+    }
+
+    #[test]
+    fn a_machine_without_rebuild_records_reports_no_answer() {
+        let d = TempDir::new("conf-absent");
+        let source = RebuildSource::load(&d.path().join("absent.conf"));
+        assert_eq!(source, RebuildSource::NotConfigured);
+        let got = rebuild_answer(&source, &|_| panic!("nothing to look up"));
+        assert_eq!(got, (None, vec![]));
+    }
+
+    #[test]
+    fn configured_records_are_looked_up_and_the_answer_kept() {
+        let d = TempDir::new("conf-good");
+        let p = d.path().join("c.conf");
+        fs::write(&p, CONFIG).unwrap();
+        let source = RebuildSource::load(&p);
+        assert_eq!(source, RebuildSource::Configured(config_records()));
+        for pending in [true, false] {
+            let got = rebuild_answer(&source, &|r| {
+                assert_eq!(*r, config_records());
+                (pending, vec!["w".to_owned()])
+            });
+            assert_eq!(got, (Some(pending), vec!["w".to_owned()]));
+        }
+    }
+
+    #[test]
+    fn a_config_that_exists_but_cannot_be_used_fails_closed() {
+        let d = TempDir::new("conf-bad");
+        let dangling = d.path().join("dangling.conf");
+        std::os::unix::fs::symlink(d.path().join("gone"), &dangling).unwrap();
+        let malformed = d.path().join("malformed.conf");
+        fs::write(&malformed, "helper\n").unwrap();
+        // a dangling link, a directory in the file's place, a bad line, a path through a file
+        for p in [&dangling, d.path(), &malformed, &malformed.join("x")] {
+            let source = RebuildSource::load(p);
+            assert!(matches!(source, RebuildSource::Unusable(_)), "{source:?}");
+            let (pending, warnings) = rebuild_answer(&source, &|_| panic!("nothing to look up"));
+            assert_eq!(pending, Some(true), "{}", p.display());
+            assert_eq!(warnings.len(), 1);
+            assert!(
+                warnings[0].contains(&p.display().to_string())
+                    && warnings[0].ends_with("rebuild_pending reported true"),
+                "{warnings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn config_errors_name_the_line_or_the_key() {
+        for (text, want) in [
+            ("", "legacy_dir is not set"),
+            ("legacy_dir=/l\nhelper=/h\n", "record_root is not set"),
+            ("legacy_dir=/l\nrecord_root=/r\n", "helper is not set"),
+            ("# c\nhelper /h\n", "line 2: not key = value"),
+            ("helpr=/h\n", "line 1: unknown key \"helpr\""),
+            ("helper=h\n", "line 1: helper is not an absolute path"),
+            ("helper=\n", "line 1: helper is not an absolute path"),
+            ("helper=/h\nhelper=/h\n", "line 2: helper is set twice"),
+        ] {
+            assert_eq!(parse_config(text), Err(want.to_owned()), "{text:?}");
+        }
+    }
 
     #[test]
     fn not_pending_when_clean() {
@@ -2749,11 +2925,7 @@ garbage line without the separator
     }
 
     #[test]
-    fn helper_defaults() {
-        assert_eq!(
-            HostPaths::host().helper,
-            PathBuf::from("/usr/local/sbin/btrfs-degraded-record")
-        );
+    fn helper_timeout() {
         assert_eq!(HELPER_TIMEOUT, Duration::from_secs(5));
     }
 
@@ -3325,17 +3497,5 @@ garbage line without the separator
         let parent = mi("/@btrfs-degraded", "/run/btrfs-degraded/rec", "btrfs");
         assert!(!mounted_with(&parent, Some(REC_FSID)));
         assert!(!mounted_with("1 2 0:3 / - btrfs x rw\n", Some(REC_FSID)));
-    }
-
-    #[test]
-    fn host_paths_default_record_root() {
-        assert_eq!(
-            HostPaths::host().record_root,
-            PathBuf::from("/run/btrfs-degraded/rec")
-        );
-        assert_eq!(
-            HostPaths::host().degraded_dir,
-            PathBuf::from("/var/lib/btrfs-degraded")
-        );
     }
 }

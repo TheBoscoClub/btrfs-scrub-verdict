@@ -24,6 +24,7 @@ usage: btrfs-scrub-verdict <mountpoint>            print the scrub verdict of a 
        btrfs-scrub-verdict --observe <mountpoint>  record the members' hardware identities, print nothing (root)
        btrfs-scrub-verdict --observe-all           --observe every mounted multi-device btrfs filesystem (root)
        btrfs-scrub-verdict --help | --version
+config: /etc/btrfs-scrub-verdict.conf (optional) names where rebuild records are kept; without it rebuild_pending is null
 exit:  0 = JSON printed (read the fields: outcomes may be Unknown), 2 = usage error, 3 = no verdict could be formed
 ";
 
@@ -254,7 +255,7 @@ mod tests {
             }],
             ledger: LedgerView::Readable(vec![]),
             replace: ReplaceStatus::Known(None),
-            rebuild_pending: false,
+            rebuild_pending: Some(false),
             now: 1_790_000_000,
         })
     }

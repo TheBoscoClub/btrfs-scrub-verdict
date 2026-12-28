@@ -61,7 +61,7 @@ pub fn verdict(fsid: &str, text: &str, mtime: u64, members: Vec<Member>, now: u6
         members,
         ledger,
         replace: ReplaceStatus::Known(None),
-        rebuild_pending: false,
+        rebuild_pending: Some(false),
         now,
     })
 }

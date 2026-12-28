@@ -259,13 +259,12 @@ pub struct FsVerdict {
     pub mount: String,
     pub state_file: StateFileInfo,
     pub any_running: bool,
-    /// A rebuild scrub is owed. True when this filesystem's own record `/run/btrfs-degraded/rec/<uuid>/<uuid>.rebuild-pending`
-    /// exists, or its witness `witness-<uuid>.rebuild-pending` exists in any other record directory under
-    /// `/run/btrfs-degraded/rec/`, or the legacy `/var/lib/btrfs-degraded/<uuid>.rebuild-pending` exists. Fails closed:
-    /// if the own record directory is not mounted as the `@btrfs-degraded` subvolume of this filesystem, or any location
-    /// could not be read, the answer is unknown and reported as true (a warning says why). False only when every
-    /// location was read successfully and held no record.
-    pub rebuild_pending: bool,
+    /// A rebuild scrub is owed. `None` (JSON `null`) when this machine keeps no rebuild records: the question was not
+    /// asked, which is not the same as "no". Otherwise true when the filesystem's own record, its witness in another
+    /// filesystem's record directory, or a record in the plain directory exists. Fails closed: when the configuration
+    /// cannot be used, a record directory is not mounted as it should be, or any location cannot be read, the answer is
+    /// true and a warning says why. False only when every location was read and held no record.
+    pub rebuild_pending: Option<bool>,
     pub devices: Vec<DeviceVerdict>,
     /// Devids that have a record in the state file but no device in the filesystem now.
     pub orphan_devids: Vec<u64>,
