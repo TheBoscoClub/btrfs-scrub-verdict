@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "btrfs_scrub_verdict",
+  "project_id": "238f9074-b857-4cdf-ad85-8d2c37ff38b9"
+}

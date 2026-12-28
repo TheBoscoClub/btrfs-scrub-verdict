@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+# --- BEGIN LIVE-SYNC ---
+if [ "$1" = prepared ] && command -v live-sync >/dev/null 2>&1; then
+  live_sync_top=$(git rev-parse --show-toplevel 2>/dev/null) || live_sync_top=
+  if [ -n "$live_sync_top" ]; then
+    live-sync gate-ref "$live_sync_top" || exit 1
+  fi
+fi
+# --- END LIVE-SYNC ---

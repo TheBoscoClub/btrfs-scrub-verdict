@@ -349,3 +349,7 @@ releases/*.tar.gz.sha256
 
 # Staged release breadcrumb (two-phase release workflow)
 .staged-release
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+.beads-credential-key

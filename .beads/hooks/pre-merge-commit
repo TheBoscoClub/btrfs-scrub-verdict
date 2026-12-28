@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+# --- BEGIN LIVE-SYNC ---
+if command -v live-sync >/dev/null 2>&1; then
+  live-sync gate "$(git rev-parse --show-toplevel)" || exit 1
+elif [ -e live-sync.conf ] || [ -L live-sync.conf ] || [ -e live ] || [ -L live ] ||
+  { [ -e /etc/live-sync/projects ] && { ! [ -r /etc/live-sync/projects ] || grep -qv '^#' /etc/live-sync/projects; }; }; then
+  echo >&2 "live-sync: this project is managed by live-sync but live-sync is not installed; refusing commit"
+  exit 1
+fi
+# --- END LIVE-SYNC ---
